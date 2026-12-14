@@ -3,6 +3,7 @@
   contour.png      — линии уровня, популяция в моменты snapshots и траектория лучшего решения
   convergence.png  — сходимость (lg ошибки от числа вычислений) с моментами переключения методов
   boxplot.png      — гибрид против отдельных компонентов (серия запусков)
+  boxplot_<nfe/10>.png — то же при бюджете в 10 раз меньше
   surface.png      — 3D-поверхность функции
 
     python demo.py --func rastrigin --runs 30
@@ -30,21 +31,46 @@ def grid(tf, n=300):
     return X1, X2, Z
 
 
-def plot_contour(tf, res, X1, X2, Z):
-    fig, ax = plt.subplots(figsize=(6.5, 5.5))
+def _draw_panel(ax, tf, res, X1, X2, Z, box=None):
     zl = Z - Z.min() + 1e-9
     cs = ax.contourf(X1, X2, np.log10(zl), levels=40, cmap="viridis", alpha=0.85)
-    fig.colorbar(cs, ax=ax, label="lg(f − min f + 1e−9)")
-    colors = plt.cm.autumn(np.linspace(0, 1, max(1, len(res.get("snapshots", [])))))
-    for (nfe, name, pts), c in zip(res.get("snapshots", []), colors):
-        ax.scatter(pts[:, 0], pts[:, 1], s=10, color=c, edgecolor="k", lw=0.3, label=f"{name} (NFE={nfe})")
+    snaps = res.get("snapshots", [])
+    palette = ["tab:red", "tab:orange", "tab:purple", "gold", "tab:cyan", "tab:pink"]
+    colors = [palette[i % len(palette)] for i in range(len(snaps))]
+    for (nfe, name, pts), c in zip(snaps, colors):
+        ax.scatter(pts[:, 0], pts[:, 1], s=12, color=c, edgecolor="k", lw=0.3, label=f"{name} (NFE={nfe})")
+    path = res.get("path", [])
+    if path:
+        P = np.array([p for _, p in path])
+        ax.plot(P[:, 0], P[:, 1], "-o", color="white", ms=3, lw=1.2, mec="k", mew=0.4,
+                label="траектория лучшего решения")
     for p in tf.x_star:
-        ax.plot(*p, "w*", ms=14, mec="k", label=None)
+        ax.plot(*p, "w*", ms=14, mec="k")
     ax.plot(*res["x"], "rx", ms=12, mew=2.5, label="найденное решение")
+    if box is not None:
+        ax.set_xlim(box[0]); ax.set_ylim(box[1])
     ax.set_xlabel("x1"); ax.set_ylabel("x2")
-    ax.set_title(f"{tf.title}: популяция и решение (★ — x*)")
-    ax.legend(fontsize=7, loc="upper right")
-    fig.tight_layout(); fig.savefig("img/contour.png", dpi=140); plt.close(fig)
+    return cs
+
+
+def plot_contour(tf, res, X1, X2, Z):
+    fig, (a1, a2) = plt.subplots(1, 2, figsize=(13, 6))
+    cs = _draw_panel(a1, tf, res, X1, X2, Z)
+    a1.set_title(f"{tf.title}: вся область (★ — x*)")
+    lo, hi = np.array(tf.lower, float), np.array(tf.upper, float)
+    r = (hi - lo) * 0.05
+    c = np.asarray(res["x"], float)
+    box = [(max(lo[k], c[k] - r[k]), min(hi[k], c[k] + r[k])) for k in (0, 1)]
+    Xz1, Xz2 = np.meshgrid(np.linspace(*box[0], 300), np.linspace(*box[1], 300))
+    Zz = np.apply_along_axis(tf, 0, np.stack([Xz1, Xz2]))
+    _draw_panel(a2, tf, res, Xz1, Xz2, Zz, box)
+    a2.set_title("увеличено вокруг найденного решения")
+    fig.subplots_adjust(left=0.06, bottom=0.2, right=0.9, wspace=0.2)
+    cax = fig.add_axes([0.92, 0.25, 0.012, 0.6])
+    fig.colorbar(cs, cax=cax, label="lg(f − min f + 1e−9)")
+    h, l = a1.get_legend_handles_labels()
+    fig.legend(h, l, loc="lower center", ncol=3, fontsize=8, frameon=False)
+    fig.savefig("img/contour.png", dpi=140); plt.close(fig)
 
 
 def plot_convergence(tf, res):
@@ -63,7 +89,7 @@ def plot_convergence(tf, res):
     fig.tight_layout(); fig.savefig("img/convergence.png", dpi=140); plt.close(fig)
 
 
-def plot_box(tf, runs, nfe, variants):
+def plot_box(tf, runs, nfe, variants, fname="img/boxplot.png"):
     data, labels = [], []
     for label, params in variants:
         errs = []
@@ -80,8 +106,8 @@ def plot_box(tf, runs, nfe, variants):
     ax.boxplot(data)
     ax.set_xticks(range(1, len(labels) + 1), labels)
     ax.axhline(np.log10(tf.eps), color="tab:red", ls=":", label="порог успеха ε")
-    ax.set_ylabel("lg нормированной ошибки"); ax.set_title(f"Гибрид и компоненты, {runs} запусков")
-    ax.legend(); fig.tight_layout(); fig.savefig("img/boxplot.png", dpi=140); plt.close(fig)
+    ax.set_ylabel("lg нормированной ошибки"); ax.set_title(f"Гибрид и компоненты, {runs} запусков, бюджет {nfe}")
+    ax.legend(); fig.tight_layout(); fig.savefig(fname, dpi=140); plt.close(fig)
 
 
 def plot_surface(X1, X2, Z, tf):
@@ -106,10 +132,11 @@ if __name__ == "__main__":
     plot_contour(tf, res, X1, X2, Z)
     plot_convergence(tf, res)
     plot_surface(X1, X2, Z, tf)
-    # TODO: настройте варианты под свой гибрид: как отключить каждый компонент через DEFAULTS
-    plot_box(tf, a.runs, a.nfe, [
-        ("гибрид", {}),
-        ("только глобальный этап", {"local_share": 0.0}),
-        ("почти только локальный", {"local_share": 0.95}),
-    ])
+    variants = [
+        ("гибрид ГА + ломаные", {}),
+        ("только ГА", {"local_share": 0.0}),
+        ("только ломаные", {"local_share": 1.0}),
+    ]
+    plot_box(tf, a.runs, a.nfe, variants)
+    plot_box(tf, a.runs, a.nfe // 10, variants, f"img/boxplot_{a.nfe // 10}.png")
     print("Рисунки сохранены в img/")

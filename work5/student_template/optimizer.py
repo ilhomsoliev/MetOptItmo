@@ -25,9 +25,9 @@ import numpy as np
 
 # ------------------------------------------------------------- параметры метода
 DEFAULTS = dict(
-    pop_size=50,
+    pop_size=150,
     elite=2,
-    tournament=3,
+    tournament=2,
     p_cross=0.9,
     eta_c=15.0,
     p_mut=0.2,
@@ -54,6 +54,7 @@ class Budget:
         self.nfe = 0
         self.best_x, self.best_f = None, np.inf
         self.history, self.switches, self.snapshots = [], [], []
+        self.path = []
 
     @property
     def left(self) -> int:
@@ -76,6 +77,7 @@ class Budget:
         val = fx + self.penalty * v
         if v == 0 and fx < self.best_f:
             self.best_f, self.best_x = fx, x.copy()
+            self.path.append((self.nfe, x.copy()))
         self.history.append(self.best_f)
         return val
 
@@ -88,7 +90,8 @@ class Budget:
     def result(self):
         x = self.best_x if self.best_x is not None else (self.lo + self.hi) / 2
         return {"x": x, "f": self.best_f, "nfe": self.nfe, "history": self.history,
-                "switches": self.switches, "snapshots": self.snapshots}
+                "switches": self.switches, "snapshots": self.snapshots,
+                "path": self.path}
 
 
 # ------------------------------------------------------------- компоненты гибрида
